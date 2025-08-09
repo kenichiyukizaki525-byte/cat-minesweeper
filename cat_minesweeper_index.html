@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cat Minesweeper 🐱 — ネコのマインスイーパ</title>
+  <meta name="description" content="猫をテーマにしたシンプルなマインスイーパ。モバイル対応・スコア・シェア機能付き。">
+  <style>
+    :root{--bg:#f7f3f0;--card:#fff;--accent:#ff6b6b;--text:#222;--muted:#666}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,'Noto Sans JP',sans-serif;background:linear-gradient(180deg,#fff 0%,var(--bg) 100%);color:var(--text)}
+    .wrap{max-width:880px;margin:28px auto;padding:18px}
+    header{display:flex;align-items:center;gap:12px}
+    h1{margin:0;font-size:20px}
+    .card{background:var(--card);border-radius:14px;padding:14px;box-shadow:0 6px 18px rgba(20,20,20,0.06)}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    select,input[type=number]{padding:8px;border-radius:8px;border:1px solid #e5e5e5}
+    button{padding:8px 12px;border-radius:10px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+    button.ghost{background:transparent;color:var(--accent);border:1px solid #ffdede}
+    .status{display:flex;gap:12px;align-items:center;margin-top:12px}
+    .badge{background:#111;color:#fff;padding:6px 10px;border-radius:8px;font-weight:700}
+    .grid{display:grid;gap:4px;margin-top:14px;touch-action:manipulation}
+    .cell{width:36px;height:36px;background:#e9e7e5;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700;user-select:none}
+    .cell.revealed{background:#fff;box-shadow:inset 0px -2px 0 rgba(0,0,0,0.04)}
+    .cell.flag{background:#fff}
+    .cell.mine{background:#fff}
+    .cell span.emoji{font-size:18px}
+    .small .cell{width:28px;height:28px;font-size:12px}
+    .big .cell{width:46px;height:46px;font-size:18px}
+    .footer{margin-top:12px;color:var(--muted);font-size:13px}
+    @media (max-width:520px){.wrap{padding:12px} .cell{width:30px;height:30px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div style="font-size:40px">🐾</div>
+      <div>
+        <h1>Cat Minesweeper — ネコのマインスイーパ</h1>
+        <div style="font-size:13px;color:var(--muted)">ネコの絵文字で遊ぶマインスイーパ。右クリックで旗、左クリックで開く。モバイルは長押しで旗。</div>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="controls">
+        <label>サイズ:
+          <select id="sizeSel">
+            <option value="8x8:10">Small 8×8 (10 mines)</option>
+            <option value="12x12:20" selected>Medium 12×12 (20 mines)</option>
+            <option value="16x16:40">Large 16×16 (40 mines)</option>
+          </select>
+        </label>
+        <label>テーマ:
+          <select id="themeSel">
+            <option value="cat">Cat (🐱 mines, 🐟 flag)</option>
+            <option value="classic">Classic (💣 mines, 🚩 flag)</option>
+          </select>
+        </label>
+        <button id="newBtn">New Game</button>
+        <button class="ghost" id="hintBtn">ヒントを1個開く</button>
+        <button id="shareBtn">Xで共有</button>
+      </div>
+
+      <div class="status">
+        <div class="badge" id="mineCount">--</div>
+        <div class="badge" id="timer">00:00</div>
+        <div style="margin-left:auto;color:var(--muted)">右クリック/長押しで旗</div>
+      </div>
+
+      <div id="board" class="grid" style="margin-top:10px"></div>
+      <div class="footer">ホストして X にリンクを貼れば、ツイート上でリンクからすぐ遊べます。GitHub Pages / Netlify / Vercel 推奨。</div>
+    </section>
+  </div>
+
+  <script>
+    // シンプルなマインスイーパ実装
+    const boardEl = document.getElementById('board');
+    const mineCountEl = document.getElementById('mineCount');
+    const timerEl = document.getElementById('timer');
+    const newBtn = document.getElementById('newBtn');
+    const sizeSel = document.getElementById('sizeSel');
+    const themeSel = document.getElementById('themeSel');
+    const hintBtn = document.getElementById('hintBtn');
+    const shareBtn = document.getElementById('shareBtn');
+
+    let rows=12,cols=12,mines=20;
+    let grid=[],revealed=0,flags=0,started=false,timer=null,seconds=0;
+
+    function parseSize(str){
+      const [rc, m] = str.split(':');
+      const [r,c] = rc.split('x').map(v=>parseInt(v));
+      rows=r;cols=c;mines=parseInt(m);
+    }
+
+    function startTimer(){
+      if(timer) clearInterval(timer);
+      seconds=0; timerEl.textContent='00:00';
+      timer=setInterval(()=>{seconds++; const mm=Math.floor(seconds/60).toString().padStart(2,'0'); const ss=(seconds%60).toString().padStart(2,'0'); timerEl.textContent=`${mm}:${ss}`},1000);
+    }
+    function stopTimer(){ if(timer){clearInterval(timer); timer=null} }
+
+    function build(){
+      // reset
+      boardEl.innerHTML=''; boardEl.className='grid';
+      grid=[]; revealed=0; flags=0; started=false; stopTimer();
+      mineCountEl.textContent=mines.toString().padStart(2,'0');
+      // grid style
+      boardEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+      boardEl.classList.toggle('small', cols<=8);
+      boardEl.classList.toggle('big', cols>=16);
+
+      for(let r=0;r<rows;r++){
+        grid[r]=[];
+        for(let c=0;c<cols;c++){
+          const cell = {r,c,mine:false,num:0,revealed:false,flag:false,el:null};
+          const el = document.createElement('div');
+          el.className='cell';
+          el.dataset.r=r; el.dataset.c=c;
+          el.addEventListener('click', onLeft);
+          el.addEventListener('contextmenu', onRight);
+          // mobile: long press to flag
+          let pressTimer=null;
+          el.addEventListener('touchstart', e=>{ pressTimer=setTimeout(()=>{ onRight({preventDefault:()=>{},target:el}); },600); });
+          el.addEventListener('touchend', e=>{ if(pressTimer){clearTimeout(pressTimer); pressTimer=null} });
+
+          cell.el=el; grid[r][c]=cell; boardEl.appendChild(el);
+        }
+      }
+    }
+
+    function placeMines(firstR, firstC){
+      // avoid placing mine on first clicked cell and neighbors
+      const banned=new Set();
+      for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+        const nr=firstR+dr, nc=firstC+dc; if(nr>=0 && nr<rows && nc>=0 && nc<cols) banned.add(`${nr},${nc}`);
+      }
+      let placed=0;
+      while(placed<mines){
+        const r=Math.floor(Math.random()*rows);
+        const c=Math.floor(Math.random()*cols);
+        if(banned.has(`${r},${c}`)) continue;
+        if(grid[r][c].mine) continue;
+        grid[r][c].mine=true; placed++;
+      }
+      // numbers
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        if(grid[r][c].mine) continue;
+        let n=0; for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+          const nr=r+dr,nc=c+dc; if(nr>=0&&nr<rows&&nc>=0&&nc<cols) if(grid[nr][nc].mine) n++;
+        }
+        grid[r][c].num=n;
+      }
+    }
+
+    function reveal(r,c){
+      const cell=grid[r][c]; if(cell.revealed||cell.flag) return;
+      cell.revealed=true; revealed++;
+      cell.el.classList.add('revealed');
+      if(cell.mine){
+        cell.el.classList.add('mine'); cell.el.innerHTML=`<span class="emoji">${themeSel.value==='cat'?'🐱':'💣'}</span>`;
+        gameOver(false);
+        return;
+      }
+      if(cell.num>0){ cell.el.textContent=cell.num; cell.el.style.color = colorForNum(cell.num); }
+      else{ // flood
+        for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+          const nr=r+dr, nc=c+dc; if(nr>=0&&nr<rows&&nc>=0&&nc<cols) reveal(nr,nc);
+        }
+      }
+      checkWin();
+    }
+
+    function colorForNum(n){
+      const map = ['#2f80ed','#2fbe2f','#ff8a00','#ff2d55','#6f2df5','#2d8fa6','#000','#777'];
+      return map[Math.min(n-1,map.length-1)];
+    }
+
+    function onLeft(e){
+      const el = e.currentTarget; const r=parseInt(el.dataset.r), c=parseInt(el.dataset.c);
+      if(!started){ placeMines(r,c); started=true; startTimer(); }
+      reveal(r,c);
+    }
+
+    function onRight(e){
+      e.preventDefault(); const el = e.currentTarget || e.target; const r=parseInt(el.dataset.r), c=parseInt(el.dataset.c);
+      const cell=grid[r][c]; if(cell.revealed) return;
+      cell.flag = !cell.flag;
+      if(cell.flag){ cell.el.classList.add('flag'); cell.el.innerHTML=`<span class="emoji">${themeSel.value==='cat'?'🐟':'🚩'}</span>`; flags++; }
+      else{ cell.el.classList.remove('flag'); cell.el.innerHTML=''; flags--; }
+      mineCountEl.textContent = (mines - flags).toString().padStart(2,'0');
+      checkWin();
+    }
+
+    function floodHint(){
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        const cell=grid[r][c]; if(!cell.revealed && !cell.mine){ reveal(r,c); return; }
+      }
+    }
+
+    function revealAll(){
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        const cell=grid[r][c]; if(!cell.revealed){
+          cell.revealed=true; cell.el.classList.add('revealed');
+          if(cell.mine) cell.el.innerHTML=`<span class="emoji">${themeSel.value==='cat'?'🐱':'💣'}</span>`;
+          else if(cell.num>0) cell.el.textContent=cell.num;
+        }
+      }
+    }
+
+    function gameOver(win){
+      stopTimer(); started=false;
+      if(!win){ revealAll(); alert('ゲームオーバー… 🐱💥'); }
+      else{ alert(`クリア！ タイム: ${timerEl.textContent}`); }
+    }
+
+    function checkWin(){
+      // win when all non-mine revealed or flags == mines and flags on mines
+      let nonMines = rows*cols - mines;
+      if(revealed>=nonMines){ gameOver(true); }
+    }
+
+    // handlers
+    newBtn.addEventListener('click', ()=>{ parseSize(sizeSel.value); mines=parseInt(sizeSel.value.split(':')[1]); build(); });
+    sizeSel.addEventListener('change', ()=>{ parseSize(sizeSel.value); mines=parseInt(sizeSel.value.split(':')[1]); });
+    hintBtn.addEventListener('click', ()=>{ if(!started){ alert('まず盤面をクリックしてゲームを開始してください'); return;} floodHint(); });
+    shareBtn.addEventListener('click', ()=>{
+      // replace URL placeholder after hosting
+      const url = location.href; const text = encodeURIComponent(`Cat Minesweeper を遊んでね！ ${url}`);
+      const intent = `https://twitter.com/intent/tweet?text=${text}`;
+      window.open(intent,'_blank');
+    });
+
+    // init
+    parseSize(sizeSel.value); mines=parseInt(sizeSel.value.split(':')[1]); build();
+  </script>
+</body>
+</html>
